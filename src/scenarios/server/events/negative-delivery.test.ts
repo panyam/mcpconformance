@@ -108,7 +108,7 @@ const TIMEOUT = 60_000;
 
 describe.concurrent('a server that delivers to loopback', () => {
   test(
-    'every row but the SSRF pair grades, and the SSRF pair fails',
+    'ordinary delivery rows grade, and the SSRF pair fails',
     async () => {
       const checks = await deliveryChecks(delivering());
 
@@ -132,7 +132,7 @@ describe.concurrent('a server that delivers to loopback', () => {
         'sep-3415-delivery-410-non-retryable',
         'sep-3415-delivery-413-non-retryable',
         'sep-3415-delivery-retry-regenerates-signature',
-        'sep-3415-delivery-retries-bounded',
+        'sep-3415-delivery-retry-observed',
         'sep-3415-envelope-type-discriminator',
         'sep-3415-envelope-signed-like-deliveries',
         'sep-3415-envelope-webhook-id-format',
@@ -358,7 +358,7 @@ describe.concurrent('the verification handshake', () => {
       for (const id of [
         'sep-3415-delivery-410-non-retryable',
         'sep-3415-delivery-413-non-retryable',
-        'sep-3415-delivery-retries-bounded',
+        'sep-3415-delivery-retry-observed',
         'sep-3415-ssrf-no-redirects'
       ]) {
         const check = checks.get(id);
@@ -490,6 +490,74 @@ describe.concurrent('transport and body', () => {
       const check = checks.get('sep-3415-delivery-body-size');
       expect(check?.status).toBe('WARNING');
       expect(check?.errorMessage).toContain('256 KiB');
+    },
+    TIMEOUT
+  );
+});
+
+describe.concurrent('retry exhaustion', () => {
+  const id = 'sep-3415-delivery-retries-bounded';
+  const withControl = (
+    mode: NonNullable<EventsFixtureOptions['webhookRetryControl']>
+  ): EventsFixtureOptions => ({
+    ...delivering(),
+    webhookRetryControl: mode
+  });
+
+  test(
+    'retry observation cannot establish a bound without a diagnostic control',
+    async () => {
+      const checks = await deliveryChecks(delivering({ attempts: 12 }));
+      expect(checks.get(id)?.status).toBe('WARNING');
+      expect(checks.get(id)?.details?.untestable).toBe(true);
+      expect(checks.get(id)?.errorMessage).toContain(
+        'events_conformance_webhook_retry'
+      );
+      expect(checks.get('sep-3415-delivery-retry-observed')?.status).toBe(
+        'SUCCESS'
+      );
+      expect(
+        checks.get('sep-3415-delivery-retry-regenerates-signature')?.status
+      ).toBe('SUCCESS');
+    },
+    TIMEOUT
+  );
+
+  test(
+    'persistent 503 exhausts both accelerated limits independently',
+    async () => {
+      const checks = await deliveryChecks(withControl('bounded'));
+      const check = checks.get(id);
+      expect(check?.status, check?.errorMessage).toBe('SUCCESS');
+      expect(check?.details?.probes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ reason: 'attempts', attempts: 3 }),
+          expect.objectContaining({ reason: 'elapsed' })
+        ])
+      );
+    },
+    TIMEOUT
+  );
+
+  test.each(['ignore-count', 'ignore-elapsed'] as const)(
+    '%s is detected on the wire rather than marked SUCCESS',
+    async (mode) => {
+      const check = (await deliveryChecks(withControl(mode))).get(id);
+      expect(check?.status, check?.errorMessage).toBe('WARNING');
+      expect(check?.details?.untestable).not.toBe(true);
+      expect(check?.errorMessage).toContain(
+        mode === 'ignore-count' ? 'attempts:' : 'elapsed:'
+      );
+    },
+    TIMEOUT
+  );
+
+  test.each(['decline', 'no-terminal'] as const)(
+    '%s cannot establish exhaustion',
+    async (mode) => {
+      const check = (await deliveryChecks(withControl(mode))).get(id);
+      expect(check?.status).toBe('WARNING');
+      expect(check?.details?.untestable).toBe(true);
     },
     TIMEOUT
   );

@@ -864,6 +864,11 @@ requirements:
   - check: sep-3415-delivery-410-non-retryable
     text: 'The server MUST treat `410` as a non-retryable failure for that delivery (like `413`, see [Delivery profile](#webhook-security)), without affecting the subscription itself.'
     url: https://github.com/modelcontextprotocol/modelcontextprotocol/blob/b08e4f9dd684f39d846d94089487fbeb28e666f5/seps/0000-events-extension.md#webhook-event-delivery
+  # Retry observation covers the occurrence of a retry after a retryable
+  # response, not the backoff strategy or the exhaustion policy.
+  - check: sep-3415-delivery-retry-observed
+    text: 'The server retries each event'
+    url: https://github.com/modelcontextprotocol/modelcontextprotocol/blob/b08e4f9dd684f39d846d94089487fbeb28e666f5/seps/0000-events-extension.md#webhook-event-delivery
   - check: sep-3415-delivery-retries-bounded
     text: 'Servers SHOULD cap both the attempt count and the elapsed retry window, for example 3 to 5 attempts spread over no more than 10 to 15 minutes, and SHOULD NOT retry indefinitely.'
     url: https://github.com/modelcontextprotocol/modelcontextprotocol/blob/b08e4f9dd684f39d846d94089487fbeb28e666f5/seps/0000-events-extension.md#webhook-event-delivery
