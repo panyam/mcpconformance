@@ -1482,9 +1482,7 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
       untestableCheck(id, id, description, reason, [EVENTS_SPEC_REF], 'WARNING');
     const tool = EVENTS_CONTROL_WEBHOOK_RETRY;
     if (!(await hasControl(conn, tool))) {
-      return unknown(
-        `Retry exhaustion needs the optional ${tool} control.`
-      );
+      return unknown(`Retry exhaustion needs the optional ${tool} control.`);
     }
 
     // One profile exhausts the count first, the other the elapsed window.
@@ -1542,7 +1540,7 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
               d.respondedStatus === 503
           );
         const elapsed = (seen: ReceivedDelivery[]) =>
-          (seen.at(-1)?.atMs ?? first.atMs) - first.atMs;
+          (seen[seen.length - 1]?.atMs ?? first.atMs) - first.atMs;
 
         while (Date.now() < deadline) {
           const seen = attempts();
