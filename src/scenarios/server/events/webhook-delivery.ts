@@ -1479,7 +1479,14 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
     const description =
       'Servers SHOULD cap both the attempt count and the elapsed retry window.';
     const unknown = (reason: string) =>
-      untestableCheck(id, id, description, reason, [EVENTS_SPEC_REF], 'WARNING');
+      untestableCheck(
+        id,
+        id,
+        description,
+        reason,
+        [EVENTS_SPEC_REF],
+        'WARNING'
+      );
     const tool = EVENTS_CONTROL_WEBHOOK_RETRY;
     if (!(await hasControl(conn, tool))) {
       return unknown(`Retry exhaustion needs the optional ${tool} control.`);
@@ -1487,8 +1494,18 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
 
     // One profile exhausts the count first, the other the elapsed window.
     const policies = [
-      { reason: 'attempts', maxAttempts: 3, maxElapsedMs: 5000, retryGapMs: 300 },
-      { reason: 'elapsed', maxAttempts: 20, maxElapsedMs: 1100, retryGapMs: 300 }
+      {
+        reason: 'attempts',
+        maxAttempts: 3,
+        maxElapsedMs: 5000,
+        retryGapMs: 300
+      },
+      {
+        reason: 'elapsed',
+        maxAttempts: 20,
+        maxElapsedMs: 1100,
+        retryGapMs: 300
+      }
     ] as const;
     const results: { reason: string; attempts: number; elapsedMs: number }[] =
       [];
