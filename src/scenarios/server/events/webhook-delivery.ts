@@ -539,7 +539,13 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
             .map((d) => d.headers['webhook-id'])
         ).size >= 2;
       checks.push(
-        ...(await this.retryChecks(conn, receiver, subscribe, release, periodic))
+        ...(await this.retryChecks(
+          conn,
+          receiver,
+          subscribe,
+          release,
+          periodic
+        ))
       );
       // Last, because terminating ends the subscription everything above
       // delivered to. The envelope rows grade from what arrived after, so the
@@ -1549,13 +1555,15 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
         const deadline = Date.now() + maxElapsedMs + graceMs;
         let terminal: Record<string, unknown> | undefined;
         const attempts = () =>
-          receiver.on(path).filter(
-            (d) =>
-              isEvent(d) &&
-              d.headers['webhook-id'] === webhookId &&
-              d.json?.eventId === first.json?.eventId &&
-              d.respondedStatus === 503
-          );
+          receiver
+            .on(path)
+            .filter(
+              (d) =>
+                isEvent(d) &&
+                d.headers['webhook-id'] === webhookId &&
+                d.json?.eventId === first.json?.eventId &&
+                d.respondedStatus === 503
+            );
         const elapsed = (seen: ReceivedDelivery[]) =>
           (seen[seen.length - 1]?.atMs ?? first.atMs) - first.atMs;
 
