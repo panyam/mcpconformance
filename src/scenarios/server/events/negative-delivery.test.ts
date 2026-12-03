@@ -612,8 +612,10 @@ describe.concurrent('retry exhaustion', () => {
         expect(first).toBeDefined();
         const webhookId = first?.headers['webhook-id'];
         expect(webhookId).toBeTruthy();
-        const attempts = () =>
-          receiver.on(path).filter((d) => d.headers['webhook-id'] === webhookId);
+        const attempts = () => {
+          const seen = receiver.on(path);
+          return seen.filter((d) => d.headers['webhook-id'] === webhookId);
+        };
         await rpc('events/unsubscribe', params);
         expect(fixture.liveSubscriptions()).toHaveLength(0);
         const count = attempts().length;
