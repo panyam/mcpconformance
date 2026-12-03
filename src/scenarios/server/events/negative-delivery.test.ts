@@ -622,7 +622,8 @@ describe.concurrent('retry exhaustion', () => {
         await new Promise((resolve) => setTimeout(resolve, 1200));
         expect(attempts()).toHaveLength(count);
         expect(await control({ op: 'status', webhookId })).toEqual({
-          content: [{ type: 'text', text: '{"state":"pending"}' }]
+          content: [{ type: 'text', text: '{"state":"pending"}' }],
+          resultType: 'complete'
         });
         await control({ op: 'clear' });
       } finally {
