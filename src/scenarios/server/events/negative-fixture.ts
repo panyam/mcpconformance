@@ -1350,7 +1350,8 @@ export async function startEventsFixture(
             if (status >= 200 && status < 300) lastFailureByUrl.delete(url);
             else lastFailureByUrl.set(url, status);
           },
-          retryPolicies.get(url)
+          retryPolicies.get(url),
+          () => subscriptions.get(effectiveKey) === held
         ).finally(() => inFlight.delete(run));
         inFlight.add(run);
       }
@@ -1709,7 +1710,8 @@ async function deliverToCallback(
   eventName: string,
   behaviour: DeliveryBehaviour,
   onStatus?: (status: number) => void,
-  retryPolicy?: FixtureRetryPolicy
+  retryPolicy?: FixtureRetryPolicy,
+  isSubscribed?: () => boolean
 ): Promise<void> {
   let gone = false;
   const key =
@@ -1767,6 +1769,8 @@ async function deliverToCallback(
     let target = url;
 
     for (let attempt = 1; attempt <= attempts; attempt++) {
+      // Cancelling the diagnostic subscription is not retry exhaustion.
+      if (policy && isSubscribed?.() === false) return;
       if (
         attempt > 1 &&
         policy &&
@@ -1809,6 +1813,7 @@ async function deliverToCallback(
         return;
       }
       if (opts.retryable === false) return;
+      if (policy && isSubscribed?.() === false) return;
       if (attempt === attempts) {
         exhausted('attempts', attempt);
         return;

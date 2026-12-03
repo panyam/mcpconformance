@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeAll, afterAll } from 'vitest';
 import { DRAFT_PROTOCOL_VERSION } from '../../../types';
+import { startReceiver } from './receiver';
 import {
   descriptor,
   startEventsFixture,
@@ -548,6 +549,84 @@ describe.concurrent('retry exhaustion', () => {
       expect(check?.errorMessage).toContain(
         mode === 'ignore-count' ? 'attempts:' : 'elapsed:'
       );
+    },
+    TIMEOUT
+  );
+
+  test(
+    'releasing a diagnostic subscription stops retries without exhaustion',
+    async () => {
+      const fixture = await startEventsFixture(withControl('ignore-count'));
+      const receiver = await startReceiver();
+      const path = '/cancel-retry';
+      const url = receiver.url + path;
+      receiver.behave(path, { kind: 'always-fail', status: 503 });
+      let id = 0;
+      const rpc = async (method: string, params: Record<string, unknown>) => {
+        const response = await fetch(fixture.url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'mcp-method': method,
+            'mcp-name': String(params.name ?? '')
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params })
+        });
+        expect(response.ok).toBe(true);
+        const body = (await response.json()) as {
+          result?: unknown;
+          error?: unknown;
+        };
+        expect(body.error).toBeUndefined();
+        return body.result;
+      };
+      const control = (args: Record<string, unknown>) =>
+        rpc('tools/call', {
+          name: 'events_conformance_webhook_retry',
+          arguments: { url, ...args }
+        });
+      const params = {
+        name: 'hook.event',
+        arguments: {},
+        delivery: { mode: 'webhook', url }
+      };
+      try {
+        await control({
+          op: 'configure',
+          maxAttempts: 3,
+          maxElapsedMs: 10000,
+          retryGapMs: 500
+        });
+        await rpc('events/subscribe', {
+          ...params,
+          delivery: {
+            ...params.delivery,
+            secret: 'whsec_' + Buffer.alloc(32).toString('base64')
+          }
+        });
+        const first = await receiver.waitFor(
+          path,
+          (d) => d.respondedStatus === 503,
+          2000
+        );
+        expect(first).toBeDefined();
+        const webhookId = first?.headers['webhook-id'];
+        expect(webhookId).toBeTruthy();
+        const attempts = () =>
+          receiver.on(path).filter((d) => d.headers['webhook-id'] === webhookId);
+        await rpc('events/unsubscribe', params);
+        expect(fixture.liveSubscriptions()).toHaveLength(0);
+        const count = attempts().length;
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        expect(attempts()).toHaveLength(count);
+        expect(await control({ op: 'status', webhookId })).toEqual({
+          content: [{ type: 'text', text: '{"state":"pending"}' }]
+        });
+        await control({ op: 'clear' });
+      } finally {
+        await fixture.close();
+        await receiver.close();
+      }
     },
     TIMEOUT
   );
