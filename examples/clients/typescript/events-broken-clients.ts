@@ -30,3 +30,8 @@ export const reopensAfterTerminated = broken({ stopOnTerminated: false });
 export const dropsStreamOnError = broken({ keepStreamOnError: false });
 export const omitsMcpName = broken({ sendMcpName: false });
 export const sendsRawMcpName = broken({ encodeMcpName: false });
+export const omitsMcpParam = broken({ sendMcpParam: false });
+export const keepsInvalidHeaderType = broken({ excludeInvalidHeaders: false });
+export const noRelistOnHeaderMismatch = broken({
+  relistOnHeaderMismatch: false
+});

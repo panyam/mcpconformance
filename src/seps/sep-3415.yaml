@@ -100,7 +100,7 @@
 #   excluded receiver row scoping `eventId` dedup to the subscription.
 #   No row quoted the removed JWKS or egress text.
 #
-# coverage: 153 declared checks plus 43 excluded rows, and every declared
+# coverage: 156 declared checks plus 40 excluded rows, and every declared
 #   check is emitted by a scenario.
 #
 #   138 server rows (see the server branch's header: the 2026-10-14
@@ -115,7 +115,7 @@
 #   separate observing a retry from bounded exhaustion, and on 2026-12-17 the
 #   re-pin to the ext-events Beta page added sep-3415-stream-heartbeat-granted
 #   and the two sep-3415-mcp-param-* rows), plus
-#   15 client rows: ten added with
+#   18 client rows: ten added with
 #   the client scenarios in modelcontextprotocol/conformance#540, and
 #   sep-3415-client-listen-opt-in with mcpkit #1505. Seven of the ten were
 #   excluded here as client obligations before a client scenario set existed. The other
@@ -130,6 +130,8 @@
 #   sep-3415-client-no-reopen-after-terminated came with #636; the second
 #   replaces the excluded "client SDK SHOULD remove the subscription" row,
 #   since a client that keeps a terminated subscription opens it again.
+#   The three sep-3415-client-mcp-param-* rows, also from #636, were
+#   excluded as "belongs to the client suite" until this scenario existed.
 #
 #   A keyword sweep of SEP-3415 at 2ec39b9c, outside code blocks and before the
 #   non-normative Appendix A, finds 137 RFC 2119 keyword occurrences: 35 MUST,
@@ -1039,6 +1041,15 @@ requirements:
   - check: sep-3415-client-no-reopen-after-terminated
     text: 'The client SDK SHOULD remove the subscription and notify the application.'
     url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#subscription-termination
+  - check: sep-3415-client-mcp-param-set
+    text: 'Clients that use the Streamable HTTP transport MUST support the annotation. When `events/poll`, `events/stream`, `events/subscribe` (including each refresh) or `events/unsubscribe` is sent over that transport, the client MUST set an `Mcp-Param-{Name}` header for each annotated property that has a value in `params.arguments`, encoded as the transport describes.'
+    url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#custom-headers-from-subscription-arguments
+  - check: sep-3415-client-mcp-param-invalid-excluded
+    text: 'A client MUST exclude an event type whose annotations violate them from the result of `events/list`, and SHOULD log a warning.'
+    url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#custom-headers-from-subscription-arguments
+  - check: sep-3415-client-mcp-param-relist-on-mismatch
+    text: 'A client that receives this error SHOULD call `events/list` again and retry with the headers the current `inputSchema` calls for.'
+    url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#custom-headers-from-subscription-arguments
 
   # ==========================================================================
   # Excluded rows. Each carries an RFC 2119 keyword in the source but is not a
@@ -1051,15 +1062,6 @@ requirements:
   - text: 'Clients SHOULD wait a random jitter before reconnecting, so that a server restart does not bring every client back at the same moment.'
     url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#lifecycle
     excluded: client-side obligation; graded by the client suite (sep-3415-client-reconnect-jitter)
-  - text: 'Clients that use the Streamable HTTP transport MUST support the annotation. When `events/poll`, `events/stream`, `events/subscribe` (including each refresh) or `events/unsubscribe` is sent over that transport, the client MUST set an `Mcp-Param-{Name}` header for each annotated property that has a value in `params.arguments`, encoded as the transport describes.'
-    url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#custom-headers-from-subscription-arguments
-    excluded: client-side obligation; belongs to the client suite
-  - text: 'A client MUST exclude an event type whose annotations violate them from the result of `events/list`, and SHOULD log a warning.'
-    url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#custom-headers-from-subscription-arguments
-    excluded: client-side obligation; belongs to the client suite
-  - text: 'A client that receives this error SHOULD call `events/list` again and retry with the headers the current `inputSchema` calls for.'
-    url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#custom-headers-from-subscription-arguments
-    excluded: client-side obligation; belongs to the client suite
   - text: 'Clients SHOULD NOT apply their default request timeout to `events/stream`: the heartbeat is the liveness signal. A client that has received no message on the stream for three times the granted `heartbeatMs`, counted from `notifications/events/active`, SHOULD treat the stream as dead and reconnect with its cursor.'
     url: https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx#lifecycle
     excluded: client-side obligation; observing it needs a window longer than any client's default request timeout (60s in the TypeScript SDK), and the reconnect half of the sentence is declared as sep-3415-client-stream-reconnect-with-cursor (modelcontextprotocol/conformance#540)

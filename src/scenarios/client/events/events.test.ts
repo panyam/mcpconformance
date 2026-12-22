@@ -14,6 +14,7 @@ import { EventsClientPollScenario } from './poll';
 import { EventsClientPushScenario } from './push';
 import { EventsClientWebhookScenario } from './webhook';
 import { EventsClientNoExtensionScenario } from './no-extension';
+import { EventsClientMcpParamScenario } from './mcp-param';
 
 type Client = (serverUrl: string) => Promise<void>;
 
@@ -26,7 +27,8 @@ const SCENARIOS: Record<string, () => Scenario> = {
   'events-client-poll': () => new EventsClientPollScenario(),
   'events-client-push': () => new EventsClientPushScenario(),
   'events-client-webhook': () => new EventsClientWebhookScenario(),
-  'events-client-no-extension': () => new EventsClientNoExtensionScenario()
+  'events-client-no-extension': () => new EventsClientNoExtensionScenario(),
+  'events-client-mcp-param': () => new EventsClientMcpParamScenario()
 };
 
 async function run(
@@ -72,7 +74,8 @@ describe.concurrent('events client scenarios', () => {
         ['events-client-poll', 10],
         ['events-client-push', 5],
         ['events-client-webhook', 3],
-        ['events-client-no-extension', 1]
+        ['events-client-no-extension', 1],
+        ['events-client-mcp-param', 3]
       ] as const
     ).flatMap(([name, count]) =>
       [STATEFUL, STATELESS].map((v) => [name, v, count] as const)
@@ -187,6 +190,29 @@ describe.concurrent('events client scenarios', () => {
       'omitsMcpName',
       'events-client-webhook',
       ['sep-3415-client-mcp-name-set'],
+      STATELESS
+    ],
+    // Without any Mcp-Param header, the retry after HeaderMismatch can't carry
+    // the renamed one either, so the re-list row turns red with the set row.
+    [
+      'omitsMcpParam',
+      'events-client-mcp-param',
+      [
+        'sep-3415-client-mcp-param-relist-on-mismatch',
+        'sep-3415-client-mcp-param-set'
+      ],
+      STATELESS
+    ],
+    [
+      'keepsInvalidHeaderType',
+      'events-client-mcp-param',
+      ['sep-3415-client-mcp-param-invalid-excluded'],
+      STATELESS
+    ],
+    [
+      'noRelistOnHeaderMismatch',
+      'events-client-mcp-param',
+      ['sep-3415-client-mcp-param-relist-on-mismatch'],
       STATELESS
     ],
     [

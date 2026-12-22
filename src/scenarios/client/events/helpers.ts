@@ -42,6 +42,8 @@ export interface RecordedRequest {
   at: number;
   /** The `Mcp-Name` header as received, when the request carried one. */
   mcpName?: string;
+  /** Every `Mcp-Param-*` header, keyed by its lower-cased name. */
+  mcpParams: Record<string, string>;
 }
 
 /** The `events/*` methods that carry `Mcp-Name`; `events/list` does not. */
@@ -106,12 +108,19 @@ export abstract class EventsClientScenarioBase extends BaseHttpScenario {
 
   private record(request: any, req?: http.IncomingMessage): void {
     const header = req?.headers['mcp-name'];
+    const mcpParams: Record<string, string> = {};
+    for (const [key, value] of Object.entries(req?.headers ?? {})) {
+      if (key.startsWith('mcp-param-') && typeof value === 'string') {
+        mcpParams[key] = value;
+      }
+    }
     this.requests.push({
       method: request.method,
       params: (request.params ?? {}) as Record<string, unknown>,
       id: request.id,
       at: Date.now(),
-      mcpName: Array.isArray(header) ? header[0] : header
+      mcpName: Array.isArray(header) ? header[0] : header,
+      mcpParams
     });
   }
 
