@@ -254,6 +254,22 @@ function signatureMatches(header: string, expected: string): boolean {
     });
 }
 
+function challengeEchoCheck(verification: ReceivedDelivery): ConformanceCheck {
+  const nonce = verification.json?.challenge;
+  return eventsCheck(
+    'sep-3415-verification-challenge-echo',
+    'Before activating, the server POSTs a `verification` control envelope carrying a single-use, short-lived `challenge` nonce, and the endpoint proves intent by echoing it in a 2xx body.',
+    typeof nonce === 'string' ? 'SUCCESS' : 'FAILURE',
+    {
+      errorMessage:
+        typeof nonce === 'string'
+          ? undefined
+          : `The verification envelope carried \`challenge\` ${describeValue(nonce)}, expected a string nonce.`,
+      details: { body: verification.json }
+    }
+  );
+}
+
 export class EventsWebhookDeliveryScenario implements ClientScenario {
   name = 'events-webhook-delivery';
   readonly source = { extensionId: EVENTS_EXTENSION_ID } as const;
@@ -562,17 +578,25 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
         return dedupe(checks);
       }
 
+      // The main path sits under the declared prefix, so a server that reads
+      // the document sends it no challenge. One probe outside the prefix gives
+      // the handshake rows a challenge to grade.
+      const probeVerification =
+        !all.some(isVerificationEnvelope) && receiver.wellKnownFetches() > 0
+          ? await this.handshakeProbe(receiver, subscribe, release)
+          : undefined;
       checks.push(
         ...this.verificationChecks(
           all,
           subscriptionId,
-          receiver.wellKnownFetches()
+          receiver.wellKnownFetches(),
+          probeVerification
         )
       );
       // The residual rows come last because one of them grades what the server
       // said when the handshake failed, which only the probe below produces.
       let endpointFailure: JsonRpcError | undefined;
-      if (all.some(isVerificationEnvelope)) {
+      if (all.some(isVerificationEnvelope) || probeVerification) {
         const failed = await this.verificationFailureCheck(
           receiver,
           subscribe,
@@ -786,7 +810,8 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
   private verificationChecks(
     all: ReceivedDelivery[],
     subscriptionId: unknown,
-    wellKnownFetches: number
+    wellKnownFetches: number,
+    probeVerification?: ReceivedDelivery
   ): ConformanceCheck[] {
     const out: ConformanceCheck[] = [];
     const verification = all.find(isVerificationEnvelope);
@@ -813,13 +838,19 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
           }
         )
       );
+      // The caller grades failure-error from its wrong-challenge probe once a
+      // challenge has been seen anywhere.
+      if (probeVerification) {
+        out.push(challengeEchoCheck(probeVerification));
+        return out;
+      }
       out.push(
         ...untestableAll(
           [
             'sep-3415-verification-challenge-echo',
             'sep-3415-verification-failure-error'
           ],
-          `The server confirmed intent by fetching ${RECEIVER_WELL_KNOWN_PATH} and sent no challenge, so the echo path was not exercised. Re-run with EVENTS_RECEIVER_WELL_KNOWN=0 to withhold the document and force the handshake.`,
+          `The server confirmed intent by fetching ${RECEIVER_WELL_KNOWN_PATH}, and sent no challenge to a callback outside the paths the document declares either, so the echo path was not exercised. Re-run with EVENTS_RECEIVER_WELL_KNOWN=0 to withhold the document and force the handshake.`,
           'WARNING'
         )
       );
@@ -869,25 +900,35 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
           }
         )
       );
-      out.push(
-        eventsCheck(
-          'sep-3415-verification-challenge-echo',
-          'Before activating, the server POSTs a `verification` control envelope carrying a single-use, short-lived `challenge` nonce, and the endpoint proves intent by echoing it in a 2xx body.',
-          typeof verification.json?.challenge === 'string'
-            ? 'SUCCESS'
-            : 'FAILURE',
-          {
-            errorMessage:
-              typeof verification.json?.challenge === 'string'
-                ? undefined
-                : `The verification envelope carried \`challenge\` ${describeValue(verification.json?.challenge)}, expected a string nonce.`,
-            details: { body: verification.json }
-          }
-        )
-      );
+      out.push(challengeEchoCheck(verification));
     }
 
     return out;
+  }
+
+  /**
+   * Subscribes one callback outside the declared prefix, waits for its
+   * challenge, and releases it. Undefined when the server sent none.
+   */
+  private async handshakeProbe(
+    receiver: Receiver,
+    subscribe: (
+      url: string
+    ) => Promise<{ id?: unknown } | { error: JsonRpcError }>,
+    release: (url: string) => Promise<void>
+  ): Promise<ReceivedDelivery | undefined> {
+    const path = `/handshake-${Date.now()}`;
+    const url = this.callbackFor(receiver, path);
+    try {
+      if ('error' in (await subscribe(url))) return undefined;
+      return await receiver.waitFor(
+        path,
+        isVerificationEnvelope,
+        DELIVERY_WAIT_MS
+      );
+    } finally {
+      await release(url);
+    }
   }
 
   /**
