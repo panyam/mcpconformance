@@ -11,6 +11,12 @@
  * `EVENTS_WEBHOOK_CALLBACK_BASE` to a public https base URL forwarding to this
  * harness (a tunnel, say), and the receiver binds to `0.0.0.0` behind it.
  *
+ * Set `EVENTS_RECEIVER_CA_DIR` and the loopback receiver serves https with a
+ * leaf that directory's CA signs. The well-known document only counts on an
+ * https origin, so a server can confirm intent from it only on this path. The
+ * server has to trust the CA before it starts, so the CA lives in a directory
+ * the caller keeps rather than being made fresh per run.
+ *
  * With no such URL the scenario still runs, pointed at a loopback receiver,
  * and that is not a degraded mode so much as a different question. The
  * document requires a server to refuse a callback whose resolved IP is not
@@ -253,7 +259,7 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
   readonly source = { extensionId: EVENTS_EXTENSION_ID } as const;
   description = `MCP Events: webhook delivery, signing, verification and the SSRF rules.
 
-**Methods**: \`events/subscribe\` and \`events/unsubscribe\`, plus an HTTP receiver the harness runs and the server POSTs to
+**Methods**: \`events/subscribe\` and \`events/unsubscribe\`, plus a receiver the harness runs and the server POSTs to
 
 **Requirements covered** (each check carries a verbatim spec excerpt in src/seps/sep-3415.yaml):
 
@@ -263,6 +269,8 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
 - \`sep-3415-ssrf-*\` — callback URLs are validated, non-routable addresses refused, and redirects not followed
 
 **Needs a reachable callback**: set \`EVENTS_WEBHOOK_CALLBACK_BASE\` to a public https base URL that forwards to this harness.
+
+**For the well-known path, serve the receiver over https**: set \`EVENTS_RECEIVER_CA_DIR\` to a directory holding \`ca.pem\` and \`ca-key.pem\`, or an empty one the harness fills, and start the server trusting \`ca.pem\`. \`EVENTS_RECEIVER_PORT\` pins the receiver's port.
 
 **Without one, the loopback receiver is the SSRF probe.** A server that refuses \`http://127.0.0.1\` passes \`validate-callback-url\` and reports the delivery rows untestable; a server that delivers there fails it and supplies real deliveries for everything else. \`reject-non-routable\` is graded separately in either mode, from an \`https://127.0.0.1\` callback aimed at a listener that records whether the server connected, since the scheme rule alone refuses the http probe.`;
 

@@ -4,7 +4,8 @@
  * The scenario needs to be the receiver, not just the subscriber: the
  * signature, the Standard Webhooks headers, the verification challenge and the
  * retry behaviour are all only observable from the endpoint the server POSTs
- * to. So this runs a real HTTP server and records every request verbatim,
+ * to. So this runs a real HTTP server, or https given a certificate, and
+ * records every request verbatim,
  * including the raw body bytes, because the signature is computed over those
  * and re-serializing the JSON would change them.
  *
