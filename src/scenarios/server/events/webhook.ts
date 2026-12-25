@@ -13,6 +13,11 @@
  * exists only to be a distinct key, so a server may well suspend delivery to
  * it; that is not this scenario's business.
  *
+ * A server that verifies the callback inside `events/subscribe` refuses such a
+ * URL outright. For that server, set `EVENTS_RECEIVER_CA_DIR`: callbacks then
+ * point at an https receiver this scenario runs, and the receiver answers
+ * every challenge.
+ *
  * Rows the principal owns are the awkward ones. The subscription key is
  * `(principal, delivery.url, name, arguments)`, and a run holds exactly one
  * principal: whatever credential the harness was pointed at, or none. So the
@@ -207,6 +212,8 @@ export class EventsWebhookScenario implements ClientScenario {
 - \`sep-3415-mcp-param-missing-rejected\` / \`sep-3415-mcp-param-mismatch-rejected\` — a subscribe or unsubscribe on a type that annotates an argument with \`x-mcp-header\`, whose \`Mcp-Param-*\` header is missing or disagrees with the body, is rejected with HTTP 400 and \`-32020\`; the matching header is sent too, as a control (2026-07-28 only)
 
 **Scope**: subscription management only. Signatures, the verification handshake and control envelopes belong to events-webhook-delivery, which needs a reachable callback.
+
+**Callbacks**: \`https://conformance.invalid/mcp-events/...\` by default. A server that verifies the endpoint inside \`events/subscribe\` refuses those, so set \`EVENTS_RECEIVER_CA_DIR\` and start the server trusting its \`ca.pem\`. Callbacks then point at an https receiver the scenario runs.
 
 **The principal is one row's blind spot**: the key is \`(principal, delivery.url, name, arguments)\` and a run holds one principal, so cross-tenant isolation reports untestable rather than passing unexercised.
 
