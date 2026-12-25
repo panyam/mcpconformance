@@ -70,6 +70,7 @@ import { EventsClientPollScenario } from './client/events/poll';
 import { EventsClientPushScenario } from './client/events/push';
 import { EventsClientWebhookScenario } from './client/events/webhook';
 import { EventsClientNoExtensionScenario } from './client/events/no-extension';
+import { EventsClientMcpParamScenario } from './client/events/mcp-param';
 import { SkillsDirectoryReadScenario } from './server/skills/directory';
 import { SkillsEnumerationScenario } from './server/skills/enumeration';
 import { SkillsManifestScenario } from './server/skills/manifest';
@@ -385,7 +386,8 @@ const scenariosList: Scenario[] = [
   new EventsClientPollScenario(),
   new EventsClientPushScenario(),
   new EventsClientWebhookScenario(),
-  new EventsClientNoExtensionScenario()
+  new EventsClientNoExtensionScenario(),
+  new EventsClientMcpParamScenario()
 ];
 
 // Core scenarios (tier 1 requirements)

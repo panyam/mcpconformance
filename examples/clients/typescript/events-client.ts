@@ -47,6 +47,16 @@ export interface EventsClientOptions {
   /** When false, never reconnect a silent push stream. */
   reconnectDeadStream: boolean;
   /**
+   * After `notifications/events/terminated`, drop the subscription. When
+   * false, the stream's end reads as a dropped connection and is reopened.
+   */
+  stopOnTerminated: boolean;
+  /**
+   * `notifications/events/error` is recoverable and the subscription stays
+   * active. When false, the client hangs up and opens a new stream.
+   */
+  keepStreamOnError: boolean;
+  /**
    * On 2026-07-28, set `Mcp-Name` to `params.name` on events/poll,
    * events/stream, events/subscribe and events/unsubscribe (SEP-3415, Routing
    * Headers).
@@ -54,6 +64,12 @@ export interface EventsClientOptions {
   sendMcpName: boolean;
   /** Wrap a non-ASCII event name in SEP-2243's `=?base64?...?=` sentinel. */
   encodeMcpName: boolean;
+  /** On 2026-07-28, mirror `x-mcp-header` arguments into `Mcp-Param-*`. */
+  sendMcpParam: boolean;
+  /** Leave out a listed type whose `x-mcp-header` annotations are invalid. */
+  excludeInvalidHeaders: boolean;
+  /** After `HeaderMismatch` (-32020), list again and retry. */
+  relistOnHeaderMismatch: boolean;
 }
 
 export const CONFORMANT: EventsClientOptions = {
@@ -68,8 +84,13 @@ export const CONFORMANT: EventsClientOptions = {
   listenForListChanged: true,
   refreshBeforeExpiry: true,
   reconnectDeadStream: true,
+  stopOnTerminated: true,
+  keepStreamOnError: true,
   sendMcpName: true,
-  encodeMcpName: true
+  encodeMcpName: true,
+  sendMcpParam: true,
+  excludeInvalidHeaders: true,
+  relistOnHeaderMismatch: true
 };
 
 /** The `events/*` methods that carry `Mcp-Name`; `events/list` does not. */
@@ -101,6 +122,9 @@ type OnNotification = (message: Json) => void;
 class Rpc {
   private nextId = 1;
   private sessionId: string | undefined;
+  /** Extra headers for a request, such as `Mcp-Param-*`. */
+  paramHeaders: (method: string, params: Json) => Record<string, string> =
+    () => ({});
   readonly stateless: boolean;
   readonly version: string;
 
@@ -153,6 +177,7 @@ class Rpc {
           ? encodeMcpHeaderValue(params.name)
           : params.name;
       }
+      Object.assign(h, this.paramHeaders(method, params));
     }
     return h;
   }
@@ -220,8 +245,11 @@ class Rpc {
     }
     if (!reply) throw new Error(`${method}: stream ended without a response`);
     if (reply.error) {
-      throw new Error(
-        `${method} failed: ${reply.error.code} ${reply.error.message}`
+      throw Object.assign(
+        new Error(
+          `${method} failed: ${reply.error.code} ${reply.error.message}`
+        ),
+        { code: reply.error.code }
       );
     }
     return reply.result ?? {};
@@ -337,6 +365,41 @@ interface Session {
   opts: EventsClientOptions;
   stop: AbortSignal;
   relist: () => void;
+  /** List again and wait for the new registry. */
+  relistNow: () => Promise<void>;
+  /** The subscription arguments for one event type. */
+  args: (name: string) => Json;
+}
+
+const HEADER_MISMATCH = -32020;
+
+/** RFC 9110 token characters, which an `x-mcp-header` name is limited to. */
+const HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const PRIMITIVE_TYPES = new Set(['string', 'number', 'integer', 'boolean']);
+
+/** The `x-mcp-header` annotations of a descriptor's `inputSchema`, by property. */
+function headerAnnotations(d: Json): [string, unknown, Json][] {
+  const props: Json = d.inputSchema?.properties ?? {};
+  return Object.entries(props)
+    .filter(([, schema]) => schema && 'x-mcp-header' in schema)
+    .map(([prop, schema]) => [prop, schema['x-mcp-header'], schema]);
+}
+
+/**
+ * True when an annotation breaks the transport's rules: a name that is empty,
+ * not an HTTP token or repeated (case-insensitively), or a non-primitive
+ * property.
+ */
+function invalidHeaders(d: Json): boolean {
+  const seen = new Set<string>();
+  return headerAnnotations(d).some(([, header, schema]) => {
+    if (typeof header !== 'string' || !HEADER_TOKEN.test(header)) return true;
+    if (!PRIMITIVE_TYPES.has(schema.type)) return true;
+    const key = header.toLowerCase();
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
 }
 
 /** One poll loop per subscription, as the sketch requires. */
@@ -344,13 +407,21 @@ export async function pollLoop(s: Session, name: string): Promise<void> {
   const { rpc, opts, stop } = s;
   let cursor: string | null = null;
   while (!stop.aborted) {
-    const result = await rpc.request(
-      'events/poll',
-      { name, arguments: {}, cursor },
-      (m) => {
-        if (m.method === 'notifications/events/list_changed') s.relist();
-      }
-    );
+    let result: Json;
+    try {
+      result = await rpc.request(
+        'events/poll',
+        { name, arguments: s.args(name), cursor },
+        (m) => {
+          if (m.method === 'notifications/events/list_changed') s.relist();
+        }
+      );
+    } catch (err) {
+      if ((err as { code?: number }).code !== HEADER_MISMATCH) throw err;
+      if (!opts.relistOnHeaderMismatch) throw err;
+      await s.relistNow();
+      continue;
+    }
     if (!('cursor' in result) && !opts.tolerateAbsentCursor) {
       throw new Error(`events/poll for ${name} returned no cursor`);
     }
@@ -376,7 +447,8 @@ export async function pollLoop(s: Session, name: string): Promise<void> {
 export async function pushLoop(s: Session, name: string): Promise<void> {
   const { rpc, opts, stop } = s;
   let cursor: string | null = null;
-  while (!stop.aborted) {
+  let terminated = false;
+  while (!stop.aborted && !terminated) {
     const conn = new AbortController();
     const onStop = () => conn.abort();
     stop.addEventListener('abort', onStop, { once: true });
@@ -393,11 +465,22 @@ export async function pushLoop(s: Session, name: string): Promise<void> {
 
     try {
       await rpc.stream(
-        { name, arguments: {}, cursor },
+        { name, arguments: s.args(name), cursor },
         (m) => {
           const now = Date.now();
           if (!m.method?.startsWith('notifications/events/')) return;
           lastFrameAt = now;
+          if (m.method === 'notifications/events/terminated') {
+            terminated = opts.stopOnTerminated;
+            return;
+          }
+          if (
+            m.method === 'notifications/events/error' &&
+            !opts.keepStreamOnError
+          ) {
+            conn.abort();
+            return;
+          }
           // Heartbeats are the liveness signal, so the cadence is measured
           // between them only; an event can land right after `active`.
           if (m.method === 'notifications/events/heartbeat') {
@@ -423,6 +506,7 @@ export async function pushLoop(s: Session, name: string): Promise<void> {
       clearInterval(watchdog);
       stop.removeEventListener('abort', onStop);
     }
+    if (terminated) return;
     if (!opts.reconnectDeadStream)
       await sleep(Number.MAX_SAFE_INTEGER / 2, stop);
   }
@@ -440,7 +524,7 @@ export async function webhookLoop(
   while (!stop.aborted) {
     const result = await rpc.request('events/subscribe', {
       name,
-      arguments: {},
+      arguments: s.args(name),
       delivery: { mode: 'webhook', url: callbackUrl, secret },
       cursor
     });
@@ -465,12 +549,11 @@ async function startReceiver(): Promise<{ url: string; close: () => void }> {
   };
 }
 
-function durationFromContext(): number {
+function readContext(): Json {
   try {
-    const ctx = JSON.parse(process.env.MCP_CONFORMANCE_CONTEXT ?? '{}');
-    return typeof ctx.durationMs === 'number' ? ctx.durationMs : 8000;
+    return JSON.parse(process.env.MCP_CONFORMANCE_CONTEXT ?? '{}');
   } catch {
-    return 8000;
+    return {};
   }
 }
 
@@ -484,8 +567,44 @@ export function makeEventsClient(
 ): (serverUrl: string) => Promise<void> {
   return async (serverUrl: string) => {
     // Read before the first await: the runner's env is process-wide.
-    const durationMs = durationFromContext();
+    const context = readContext();
+    const durationMs =
+      typeof context.durationMs === 'number' ? context.durationMs : 8000;
+    const eventArguments: Json = context.eventArguments ?? {};
     const rpc = new Rpc(serverUrl, opts);
+
+    // The latest descriptor of each listed type, for its `x-mcp-header`s.
+    const registry = new Map<string, Json>();
+    const list = async () => {
+      const listed = await rpc.request('events/list');
+      const descriptors: Json[] = Array.isArray(listed.events)
+        ? listed.events
+        : [];
+      registry.clear();
+      for (const d of descriptors) {
+        if (opts.excludeInvalidHeaders && invalidHeaders(d)) {
+          console.warn(
+            `[events-client] leaving out ${d.name}: invalid x-mcp-header`
+          );
+          continue;
+        }
+        registry.set(d.name, d);
+      }
+      return [...registry.values()];
+    };
+    rpc.paramHeaders = (_method, params) => {
+      const h: Record<string, string> = {};
+      const d = registry.get(params.name);
+      if (!opts.sendMcpParam || !d) return h;
+      for (const [prop, header] of headerAnnotations(d)) {
+        const value = params.arguments?.[prop];
+        if (value === undefined || value === null) continue;
+        // fetch() refuses a header name that is not a token.
+        if (typeof header !== 'string' || !HEADER_TOKEN.test(header)) continue;
+        h[`Mcp-Param-${header}`] = encodeMcpHeaderValue(String(value));
+      }
+      return h;
+    };
     const caps = await rpc.connect();
     if (opts.gateOnExtension && !caps.extensions?.[EVENTS_EXTENSION_ID]) return;
 
@@ -495,10 +614,12 @@ export function makeEventsClient(
       opts,
       stop: stopper.signal,
       relist: () => {
-        if (opts.relistOnListChanged) {
-          rpc.request('events/list').catch(() => undefined);
-        }
-      }
+        if (opts.relistOnListChanged) list().catch(() => undefined);
+      },
+      relistNow: async () => {
+        await list();
+      },
+      args: (name) => eventArguments[name] ?? {}
     };
 
     // list_changed: on 2026-07-28 it rides a subscriptions/listen stream the
@@ -528,10 +649,7 @@ export function makeEventsClient(
       );
     }
 
-    const listed = await rpc.request('events/list');
-    const descriptors: Json[] = Array.isArray(listed.events)
-      ? listed.events
-      : [];
+    const descriptors = await list();
     const receiver = descriptors.some((d) => d.delivery?.[0] === 'webhook')
       ? await startReceiver()
       : undefined;

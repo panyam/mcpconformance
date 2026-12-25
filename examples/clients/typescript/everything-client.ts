@@ -1081,7 +1081,8 @@ registerScenarios(
     'events-client-poll',
     'events-client-push',
     'events-client-webhook',
-    'events-client-no-extension'
+    'events-client-no-extension',
+    'events-client-mcp-param'
   ],
   makeEventsClient()
 );
