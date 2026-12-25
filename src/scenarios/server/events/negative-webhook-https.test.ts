@@ -132,6 +132,25 @@ describe('events-webhook over the https receiver', () => {
   );
 
   test(
+    'a server that refuses loopback gets its subscription rows graded through the origin control',
+    async () => {
+      const { dir, ca } = await caDir();
+      const { checks, leaked } = await run(dir, {
+        ...verifyingServer(ca),
+        subscribe: {
+          rejectNonRoutableUrl: true,
+          allowCallbackOriginControl: true
+        }
+      });
+      for (const id of NEEDS_SUBSCRIBE) {
+        expect(checks.get(id)?.status, id).toBe('SUCCESS');
+      }
+      expect(leaked).toEqual([]);
+    },
+    TIMEOUT
+  );
+
+  test(
     'a CA directory with a certificate but no key reports why',
     async () => {
       const dir = await mkdtemp(path.join(tmpdir(), 'events-ca-test-'));

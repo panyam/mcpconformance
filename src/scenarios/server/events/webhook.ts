@@ -38,6 +38,7 @@ import { untestableCheck } from '../../untestable';
 import {
   EVENTS_EXTENSION_ID,
   EVENTS_CONTROL_SUBSCRIBE_AS,
+  EVENTS_CONTROL_ALLOW_CALLBACK_ORIGIN,
   EVENTS_CONTROL_SUBSCRIPTION_EXISTS,
   EVENTS_CONTROL_RESTART,
   EVENTS_CONTROL_GENERATION,
@@ -277,6 +278,14 @@ export class EventsWebhookScenario implements ClientScenario {
           );
         }
         this.callbackBase = `${receiver.url}/mcp-events`;
+        // The receiver sits on loopback, which a server with SSRF guards
+        // refuses. This scenario grades no SSRF row, so it asks for the one
+        // origin up front. events-webhook-delivery grades the refusal first.
+        if (await hasControl(conn, EVENTS_CONTROL_ALLOW_CALLBACK_ORIGIN)) {
+          await askControl(conn, EVENTS_CONTROL_ALLOW_CALLBACK_ORIGIN, {
+            origin: receiver.url
+          });
+        }
       }
 
       const checks = await this.webhookChecks(
