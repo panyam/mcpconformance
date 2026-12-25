@@ -257,6 +257,12 @@ export interface DeliveryBehaviour {
    * fixture then delivers anyway, which is the case the rule exists to catch.
    */
   verifyViaWellKnown?: boolean;
+  /**
+   * With `verifyViaWellKnown`, run the synchronous handshake for a callback
+   * the document does not cover, as mcpkit does. The default delivers to it
+   * unverified.
+   */
+  handshakeWhenUncovered?: boolean;
   /** Code to answer when the handshake fails, where the table says -32027. */
   challengeFailureCode?: number;
   /** `data.reason` for that failure, where the table wants a category. */
@@ -1393,12 +1399,15 @@ export async function startEventsFixture(
         held.at = held.at ?? Date.now();
       }
 
+      let handshake = opts.delivery?.synchronousVerification === true;
       if (opts.delivery?.verifyViaWellKnown && typeof url === 'string') {
-        await fetchReceiverWellKnown(url, opts.delivery.trustCa);
-      } else if (
-        opts.delivery?.synchronousVerification &&
-        typeof url === 'string'
-      ) {
+        const covered = await fetchReceiverWellKnown(
+          url,
+          opts.delivery.trustCa
+        );
+        handshake = !covered && opts.delivery.handshakeWhenUncovered === true;
+      }
+      if (opts.delivery && handshake && typeof url === 'string') {
         const echoed = await challengeCallback(
           url,
           delivery.secret,

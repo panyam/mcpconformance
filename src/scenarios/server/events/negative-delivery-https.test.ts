@@ -119,6 +119,34 @@ describe('the https receiver', () => {
   );
 
   test(
+    'a server that reads the document for its path and handshakes elsewhere gets the handshake rows graded',
+    async () => {
+      const { dir, ca } = await caDir();
+      const checks = await run(
+        dir,
+        delivering({
+          trustCa: ca,
+          verifyViaWellKnown: true,
+          handshakeWhenUncovered: true,
+          verify: false
+        })
+      );
+      expect(
+        checks.get('sep-3415-verification-required-before-delivery')?.details
+          ?.via
+      ).toBe('/.well-known/mcp-webhook-receiver.json');
+      for (const id of [
+        'sep-3415-verification-challenge-echo',
+        'sep-3415-verification-failure-error',
+        'sep-3415-error-callback-endpoint-error'
+      ]) {
+        expect(checks.get(id)?.status, id).toBe('SUCCESS');
+      }
+    },
+    TIMEOUT
+  );
+
+  test(
     'a server that dials loopback and then fails the handshake does not pass URL validation',
     async () => {
       const { dir } = await caDir();
