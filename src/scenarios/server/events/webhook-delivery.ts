@@ -294,7 +294,9 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
         );
       }
 
-      receiver = await startReceiver(PUBLIC_BASE ? '0.0.0.0' : '127.0.0.1');
+      receiver = await startReceiver({
+        host: PUBLIC_BASE ? '0.0.0.0' : '127.0.0.1'
+      });
       // Only the main delivery path is declared, never the probe paths. A
       // server that reads the document verifies that one without a challenge,
       // and still has to handshake for everything under a prefix the document

@@ -28,6 +28,7 @@
  */
 
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 
@@ -92,7 +93,22 @@ export interface Receiver {
   close(): Promise<void>;
 }
 
-export async function startReceiver(host = '127.0.0.1'): Promise<Receiver> {
+export interface ReceiverOptions {
+  /** Interface to bind. Defaults to loopback. */
+  host?: string;
+  /**
+   * Port to bind. Unset, the OS picks one. A server that allowlists one
+   * callback origin needs it fixed, and a port already in use is an error.
+   */
+  port?: number;
+  /** Serve https with this leaf certificate and key, both PEM. */
+  tls?: { cert: string; key: string };
+}
+
+export async function startReceiver(
+  options: ReceiverOptions = {}
+): Promise<Receiver> {
+  const host = options.host ?? '127.0.0.1';
   const deliveries: ReceivedDelivery[] = [];
   const behaviours = new Map<string, PathBehaviour>();
   const failureCounts = new Map<string, number>();
@@ -100,7 +116,7 @@ export async function startReceiver(host = '127.0.0.1'): Promise<Receiver> {
   let wellKnown: string[] | undefined;
   let wellKnownGets = 0;
 
-  const server = http.createServer((req, res) => {
+  const handler: http.RequestListener = (req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
@@ -206,13 +222,27 @@ export async function startReceiver(host = '127.0.0.1'): Promise<Receiver> {
       }
       respond(200);
     });
-  });
+  };
 
-  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  const server = options.tls
+    ? https.createServer(options.tls, handler)
+    : http.createServer(handler);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', (err: NodeJS.ErrnoException) =>
+      reject(
+        err.code === 'EADDRINUSE'
+          ? new Error(
+              `The webhook receiver cannot listen on ${host}:${options.port}: the port is in use.`
+            )
+          : err
+      )
+    );
+    server.listen(options.port ?? 0, host, resolve);
+  });
   const { port } = server.address() as AddressInfo;
 
   return {
-    url: `http://${host}:${port}`,
+    url: `${options.tls ? 'https' : 'http'}://${host}:${port}`,
     deliveries,
     on(path) {
       return deliveries.filter((d) => d.path === path);
