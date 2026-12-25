@@ -84,6 +84,12 @@ export interface Receiver {
   publishWellKnown(prefixes: string[]): void;
   /** How many times the well-known document has been fetched. */
   wellKnownFetches(): number;
+  /**
+   * How many TCP connections have reached the receiver, finished or not. A
+   * server that dials and then fails the TLS handshake shows up here and
+   * nowhere else.
+   */
+  connections(): number;
   /** Resolve once a delivery on `path` matches, or undefined at the deadline. */
   waitFor(
     path: string,
@@ -227,6 +233,10 @@ export async function startReceiver(
   const server = options.tls
     ? https.createServer(options.tls, handler)
     : http.createServer(handler);
+  let connectionCount = 0;
+  server.on('connection', () => {
+    connectionCount += 1;
+  });
   await new Promise<void>((resolve, reject) => {
     server.once('error', (err: NodeJS.ErrnoException) =>
       reject(
@@ -255,6 +265,9 @@ export async function startReceiver(
     },
     wellKnownFetches() {
       return wellKnownGets;
+    },
+    connections() {
+      return connectionCount;
     },
     async waitFor(path, predicate, timeoutMs) {
       const deadline = Date.now() + timeoutMs;

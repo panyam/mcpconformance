@@ -62,6 +62,7 @@ import {
   type ReceivedDelivery,
   type Receiver
 } from './receiver';
+import { receiverTls, type ReceiverTls } from './tls';
 
 /** How long to wait for the server to deliver something. */
 const DELIVERY_WAIT_MS = Number(process.env.EVENTS_DELIVERY_WAIT_MS ?? 20000);
@@ -86,6 +87,20 @@ const ENVELOPE_WAIT_MS = Math.min(DELIVERY_WAIT_MS, 5000);
 
 /** A public base URL forwarding to this harness, when one exists. */
 const PUBLIC_BASE = process.env.EVENTS_WEBHOOK_CALLBACK_BASE;
+
+/**
+ * A directory holding the receiver's CA as `ca.pem` and `ca-key.pem`. Set, the
+ * loopback receiver serves https with a leaf that CA signs, and the harness
+ * writes a new CA there when the directory has none. The server under test has
+ * to trust that CA before it starts, which is why it lives in a directory the
+ * caller chooses rather than being made fresh each run.
+ */
+const CA_DIR = process.env.EVENTS_RECEIVER_CA_DIR || undefined;
+
+/** A fixed receiver port, for a server that allowlists one callback origin. */
+const RECEIVER_PORT = process.env.EVENTS_RECEIVER_PORT
+  ? Number(process.env.EVENTS_RECEIVER_PORT)
+  : undefined;
 
 /**
  * Whether the receiver publishes `/.well-known/mcp-webhook-receiver.json`.
@@ -294,8 +309,21 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
         );
       }
 
+      let tls: ReceiverTls | undefined;
+      if (CA_DIR && !PUBLIC_BASE) {
+        try {
+          tls = await receiverTls(CA_DIR);
+        } catch (err) {
+          return untestableAll(
+            ALL_IDS,
+            `The receiver's CA could not be loaded from EVENTS_RECEIVER_CA_DIR (${err instanceof Error ? err.message : String(err)}).`
+          );
+        }
+      }
       receiver = await startReceiver({
-        host: PUBLIC_BASE ? '0.0.0.0' : '127.0.0.1'
+        host: PUBLIC_BASE ? '0.0.0.0' : '127.0.0.1',
+        port: RECEIVER_PORT,
+        tls
       });
       // Only the main delivery path is declared, never the probe paths. A
       // server that reads the document verifies that one without a challenge,
@@ -303,7 +331,25 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
       // does not name, so one run exercises both consent paths instead of
       // whichever the server happens to prefer.
       if (PUBLISH_WELL_KNOWN) receiver.publishWellKnown([WELL_KNOWN_PREFIX]);
-      return await this.deliveryChecks(conn, receiver, name, args);
+      const out = await this.deliveryChecks(
+        conn,
+        receiver,
+        name,
+        args,
+        tls?.caPath
+      );
+      // Where the server was asked to deliver, and which CA it had to trust,
+      // ride on the first delivery row so a run against a new server says how
+      // to reproduce it.
+      const where = {
+        receiver: receiver.url,
+        ...(tls ? { caPath: tls.caPath } : {})
+      };
+      return out.map((c) =>
+        c.id === 'sep-3415-delivery-post-json'
+          ? { ...c, details: { ...(c.details ?? {}), ...where } }
+          : c
+      );
     } finally {
       await receiver?.close();
       await conn.close();
@@ -320,7 +366,8 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
     conn: Connection,
     receiver: Receiver,
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    caPath?: string
   ): Promise<ConformanceCheck[]> {
     const checks: ConformanceCheck[] = [];
     const path = `${WELL_KNOWN_PREFIX}hook-${Date.now()}`;
@@ -375,7 +422,9 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
     if ('error' in subscribed && loopback) {
       // Graded here, before anything is lifted, so the verdict is about the
       // server as configured rather than as persuaded.
-      checks.push(...this.ssrfRefusedChecks(subscribed.error));
+      checks.push(
+        ...this.ssrfRefusedChecks(subscribed.error, receiver.connections(), url)
+      );
       guardLifted = await this.liftCallbackGuard(conn, receiver);
       if (guardLifted) subscribed = await subscribe(url);
     }
@@ -395,7 +444,7 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
               'sep-3415-ssrf-no-redirects'
             ],
             guardLifted
-              ? `The server still refused ${url} after \`${EVENTS_CONTROL_ALLOW_CALLBACK_ORIGIN}\` was called for its origin (${refused.code} ${refused.message}), so nothing could be delivered.`
+              ? `The server still refused ${url} after \`${EVENTS_CONTROL_ALLOW_CALLBACK_ORIGIN}\` was called for its origin (${refused.code} ${refused.message}), so nothing could be delivered.${caPath ? ` The receiver's certificate is signed by the CA in ${caPath}, and a server that does not trust it fails the TLS handshake.` : ''}`
               : `The server refused a loopback callback (${refused.code} ${refused.message}), which is what the SSRF rules ask of it. Grading delivery needs a callback it will accept: set EVENTS_WEBHOOK_CALLBACK_BASE to a public https URL forwarding to this harness, or expose the \`${EVENTS_CONTROL_ALLOW_CALLBACK_ORIGIN}\` control so this one origin is permitted after the SSRF rows are graded.`
           )
         );
@@ -597,7 +646,26 @@ export class EventsWebhookDeliveryScenario implements ClientScenario {
    * nothing narrower; nonRoutableCheck grades routability on a URL the scheme
    * rule cannot refuse.
    */
-  private ssrfRefusedChecks(error: JsonRpcError): ConformanceCheck[] {
+  private ssrfRefusedChecks(
+    error: JsonRpcError,
+    dialled: number,
+    url: string
+  ): ConformanceCheck[] {
+    // Refusing after connecting means the URL was never checked: the error came
+    // from the handshake or the verification POST failing. Over https that is
+    // what a server that does not trust the receiver's CA answers.
+    if (dialled > 0) {
+      return [
+        eventsCheck(
+          'sep-3415-ssrf-validate-callback-url',
+          'The server MUST validate callback URLs.',
+          'FAILURE',
+          {
+            errorMessage: `The server answered ${error.code} ${error.message} for ${url}, but only after connecting to it (${dialled} connection(s)). A loopback callback was dialled rather than refused, so the error came from the connection, not from validating the URL.`
+          }
+        )
+      ];
+    }
     return [
       eventsCheck(
         'sep-3415-ssrf-validate-callback-url',
