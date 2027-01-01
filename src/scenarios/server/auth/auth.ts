@@ -1871,6 +1871,11 @@ the conformance suite grows a token-flow driver.`;
     // resource server, so we can't infer it from `serverUrl`). When
     // either is unset, emits SKIPPED with a clear "couldn't run"
     // message rather than failing.
+    //
+    // RFC 8693 §2.1 leaves client authentication to the AS. For an AS
+    // that requires it, set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET and the
+    // request authenticates with client_secret_basic. With either unset,
+    // the request carries no client credentials.
     {
       const id = 'auth-enterprise-managed-token-exchange-flow-shape';
       const name = 'AuthEnterpriseManagedTokenExchangeFlowShape';
@@ -1878,6 +1883,8 @@ the conformance suite grows a token-flow driver.`;
         'Token endpoint MUST honor token-exchange (RFC 8693) — POST grant_type=urn:ietf:params:oauth:grant-type:token-exchange + subject_token + subject_token_type=jwt MUST return RFC 8693 §2.2 response shape: access_token + issued_token_type + token_type=Bearer + expires_in';
       const subjectToken = process.env.AUTH_SUBJECT_ASSERTION_TOKEN ?? null;
       const tokenEndpoint = process.env.AUTH_AS_TOKEN_ENDPOINT ?? null;
+      const clientId = process.env.AUTH_CLIENT_ID;
+      const clientSecret = process.env.AUTH_CLIENT_SECRET;
       if (subjectToken === null || tokenEndpoint === null) {
         checks.push({
           id,
@@ -1898,9 +1905,20 @@ the conformance suite grows a token-flow driver.`;
             'subject_token_type',
             'urn:ietf:params:oauth:token-type:jwt'
           );
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/x-www-form-urlencoded'
+          };
+          if (clientId && clientSecret) {
+            // RFC 6749 §2.3.1: form-encode each half before the base64.
+            const encode = (v: string) =>
+              new URLSearchParams({ v }).toString().slice(2);
+            headers.Authorization = `Basic ${Buffer.from(
+              `${encode(clientId)}:${encode(clientSecret)}`
+            ).toString('base64')}`;
+          }
           const resp = await fetch(tokenEndpoint, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers,
             body: form.toString()
           });
           const bodyText = await resp.text();
